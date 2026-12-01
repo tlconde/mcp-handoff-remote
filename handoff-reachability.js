@@ -2,7 +2,7 @@
 /**
  * REACHABILITY — one implementation. Peek, wake, and the wake agent are adapters.
  *
- * Vocabulary (CONTEXT.md): process | stale-binding | none | unknown.
+ * Vocabulary: process | stale-binding | none | unknown.
  * unknown = nobody looked recently. It is never none (the owning host looked and found nothing).
  *
  * A pid is only meaningful on the machine whose process table it belongs to. This host may

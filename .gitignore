@@ -9,8 +9,8 @@ deploy/cloudflared.yml
 *.pem
 *.json.credentials
 # Evaluation receipts: live calibration state carrying real record ids and transcript uuids.
-# AGENTS.md says they must never travel from the notebook to here; they did, and were tracked.
-# Untracked 2026-08-10. NOTE: this stops FUTURE commits only — see the publication gate in AGENTS.md.
+# Keep receipts in the notebook. Ignoring them stops future additions only.
+# See docs/runbooks/history-scrub.md for the publication check.
 mcp-roundtrip-evals/calibrations/
 # Session state written before a deliberate /clear, for the reborn session to read.
 # Working memory, not product — present on disk, never shipped.
@@ -20,10 +20,10 @@ CONTEXT-PACKAGE.md
 HANDOFF.md
 .claude/
 # Escaped-value list for the pre-commit named-identifier check. Values only, never ships.
-# The check REQUIRES this file to exist and be non-empty (see AGENTS.md); a fresh clone must
+# The check requires this file to exist and be nonempty; a fresh clone must
 # create it before committing, so an inert check fails loud instead of reporting success.
 .scrub-values
-# Local path values for AGENTS.md's mirroring instructions. Values only, never ships.
+# Local paths for mirroring runtime files to the notebook. Values only, never ships.
 .repo-paths
 # Local values for the wake agent. Gitignored: personal identifiers never enter the repo.
 # Real environment variables override anything here.

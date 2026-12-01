@@ -26,10 +26,12 @@ blob=$(mktemp)
 report=$(mktemp)
 onepat=$(mktemp)
 hits=$(mktemp)
+bytehits=$(mktemp)
+merged=$(mktemp)
 rawdiff=$(mktemp)
 pathfile=$(mktemp)
 endings=$(mktemp)
-cleanup() { rm -f "$patterns" "$rawpat" "$blob" "$report" "$onepat" "$hits" "$rawdiff" "$pathfile" "$endings"; }
+cleanup() { rm -f "$patterns" "$rawpat" "$blob" "$report" "$onepat" "$hits" "$bytehits" "$merged" "$rawdiff" "$pathfile" "$endings"; }
 trap cleanup EXIT
 
 # A leading UTF-8 BOM becomes part of the first expression. CRLF is one line
@@ -108,6 +110,30 @@ fi
 pronoun_alt=$(printf '\x73\x68\x65|\x68\x65\x72|\x68\x65\x72\x73|\x68\x65\x72\x73\x65\x6c\x66|\x68\x65|\x68\x69\x6d|\x68\x69\x73')
 pronoun_re="\\b(${pronoun_alt})\\b"
 residue_re=$(printf '\x66\x6f\x72 \x74\x68\x65\x69\x72[.:,]|\x69\x73 \x66\x6f\x72 \x74\x68\x65\x69\x72|\x74\x68\x65\x79 \x6f\x70\x65\x6e\x73|\x74\x68\x65\x79 \x72\x75\x6e\x73|\x74\x68\x65\x79 \x77\x61\x73')
+
+# BSD grep in a UTF-8 locale drops a line that is not valid UTF-8, so a
+# Latin-1 byte hides the rest of that line. GNU grep -a keeps the line.
+# Search again with LC_ALL=C and keep rows the first search missed.
+grep_with_byte_fallback() {
+  local rc=0 crc=0
+  # `||` keeps a no-match (exit 1) from aborting under set -e.
+  grep -a -n "$@" > "$hits" || rc=$?
+  if [[ "$rc" -ge 2 ]]; then
+    return "$rc"
+  fi
+  if [[ "${LC_ALL:-}" == "C.UTF-8" ]]; then
+    LC_ALL=C grep -a -n "$@" > "$bytehits" || crc=$?
+    if [[ "$crc" -ge 2 ]]; then
+      return "$crc"
+    fi
+    if [[ "$crc" -eq 0 ]]; then
+      awk '!seen[$0]++' "$hits" "$bytehits" > "$merged"
+      cat "$merged" > "$hits"
+      rc=0
+    fi
+  fi
+  return "$rc"
+}
 
 # Shorten every UUID so a report line cannot contain a full id. The first
 # eight hex digits are kept, lowercased, and the rest becomes "...".
@@ -258,7 +284,7 @@ while IFS= read -r -d '' meta <&3; do
   fi
 
   set +e
-  grep -a -n -o -E -i "$pronoun_re" "$blob" > "$hits"
+  grep_with_byte_fallback -o -E -i "$pronoun_re" "$blob"
   prc=$?
   set -e
   if [[ "$prc" -ge 2 ]]; then
@@ -275,7 +301,7 @@ while IFS= read -r -d '' meta <&3; do
   fi
 
   set +e
-  grep -a -n -o -E -i "$residue_re" "$blob" > "$hits"
+  grep_with_byte_fallback -o -E -i "$residue_re" "$blob"
   rrc=$?
   set -e
   if [[ "$rrc" -ge 2 ]]; then
@@ -295,7 +321,7 @@ while IFS= read -r -d '' meta <&3; do
     n=$((n + 1))
     printf '%s\n' "$pat" > "$onepat"
     set +e
-    grep -a -n -E -i -f "$onepat" "$blob" > "$hits"
+    grep_with_byte_fallback -E -i -f "$onepat" "$blob"
     grc=$?
     set -e
     if [[ "$grc" -ge 2 ]]; then
@@ -312,7 +338,7 @@ while IFS= read -r -d '' meta <&3; do
   done < "$patterns"
 
   set +e
-  grep -a -n -o -E -i '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$blob" > "$hits"
+  grep_with_byte_fallback -o -E -i '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$blob"
   urc=$?
   set -e
   if [[ "$urc" -ge 2 ]]; then

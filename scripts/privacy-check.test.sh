@@ -649,5 +649,106 @@ else
   fi
 fi
 
+# --- a real session id in a path is redacted, not printed -------------------
+dir="$work/path-session"
+home="$work/home-path-session"
+claude="$home/cfg"
+mkdir -p "$dir/kept" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'clean\n' > "$dir/kept/${uuid}.txt"
+git -C "$dir" add -- "kept/${uuid}.txt"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'path redacted (session id)' "$err" && ! grep -F -q '11111111...' "$err" && no_secret; then
+  ok path-session-id
+else
+  bad path-session-id "$last_rc" "$out" "$err"
+fi
+
+dir="$work/path-session-upper"
+home="$work/home-path-session-upper"
+claude="$home/cfg"
+mkdir -p "$dir/kept" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+upper=$(printf '%s' "$uuid" | tr '[:lower:]' '[:upper:]')
+printf 'clean\n' > "$dir/kept/${upper}.txt"
+git -C "$dir" add -- "kept/${upper}.txt"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'path redacted (session id)' "$err" && no_secret; then
+  ok path-session-id-uppercase
+else
+  bad path-session-id-uppercase "$last_rc" "$out" "$err"
+fi
+
+dir="$work/path-session-notebook"
+home="$work/home-path-session-notebook"
+claude="$home/cfg"
+mkdir -p "$dir/trials/${uuid}" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf '%s left\n' "$pronoun" > "$dir/trials/${uuid}/note.txt"
+git -C "$dir" add -- "trials/${uuid}/note.txt"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'path redacted (session id)' "$err" && grep -F -q 'NOTEBOOK-ONLY: path redacted (session id)' "$err" && grep -F -q 'PRONOUN: path redacted (session id):1: ' "$err" && no_secret; then
+  ok path-session-id-hides-later-lines
+else
+  bad path-session-id-hides-later-lines "$last_rc" "$out" "$err"
+fi
+
+# --- a UUID that is not a transcript id is shortened in report lines --------
+dir="$work/path-uuid-short"
+home="$work/home-path-uuid-short"
+claude="$home/cfg"
+mkdir -p "$dir/trials" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'lab\n' > "$dir/trials/${uuid}.md"
+git -C "$dir" add -- "trials/${uuid}.md"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'NOTEBOOK-ONLY: trials/11111111....md' "$err" && ! grep -F -q 'path redacted (session id)' "$err" && no_secret; then
+  ok path-uuid-shortened
+else
+  bad path-uuid-shortened "$last_rc" "$out" "$err"
+fi
+
+dir="$work/path-uuid-privacy"
+home="$work/home-path-uuid-privacy"
+claude="$home/cfg"
+mkdir -p "$dir/kept" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' "$token" > "$dir/.scrub-values"
+printf 'see %s\n' "$token" > "$dir/kept/${other_uuid}.txt"
+git -C "$dir" add -- "kept/${other_uuid}.txt"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'PRIVACY: kept/00000000....txt:1: pattern 1' "$err" && ! grep -F -e "$other_uuid" "$out" "$err" && no_secret; then
+  ok path-uuid-shortened-on-privacy-line
+else
+  bad path-uuid-shortened-on-privacy-line "$last_rc" "$out" "$err"
+fi
+
+# --- an escaped literal with "." and "+" matches that value -----------------
+dir="$work/escaped-literal"
+home="$work/home-escaped-literal"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' 'jo\.doe\+tag@example\.com' > "$dir/.scrub-values"
+printf 'to jo.doe+tag@example.com\n' > "$dir/hit.txt"
+printf 'to joXdoeetag@exampleXcom\n' > "$dir/miss.txt"
+git -C "$dir" add -- hit.txt miss.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'PRIVACY: hit.txt:1: pattern 1' "$err" && ! grep -F -q 'miss.txt' "$err"; then
+  ok escaped-literal-dot-plus
+else
+  bad escaped-literal-dot-plus "$last_rc" "$out" "$err"
+fi
+
 printf 'passed %s, failed %s\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

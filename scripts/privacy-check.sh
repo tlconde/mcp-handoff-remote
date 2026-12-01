@@ -109,11 +109,25 @@ pronoun_alt=$(printf '\x73\x68\x65|\x68\x65\x72|\x68\x65\x72\x73|\x68\x65\x72\x7
 pronoun_re="\\b(${pronoun_alt})\\b"
 residue_re=$(printf '\x66\x6f\x72 \x74\x68\x65\x69\x72[.:,]|\x69\x73 \x66\x6f\x72 \x74\x68\x65\x69\x72|\x74\x68\x65\x79 \x6f\x70\x65\x6e\x73|\x74\x68\x65\x79 \x72\x75\x6e\x73|\x74\x68\x65\x79 \x77\x61\x73')
 
+# Shorten every UUID so a report line cannot contain a full id. The first
+# eight hex digits are kept, lowercased, and the rest becomes "...".
+shorten_uuid_text() {
+  local rest="$1" out="" match eight
+  while [[ "$rest" =~ ([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}) ]]; do
+    match="${BASH_REMATCH[1]}"
+    eight=$(printf '%s' "${match:0:8}" | tr '[:upper:]' '[:lower:]')
+    out+="${rest%%"$match"*}${eight}..."
+    rest="${rest#*"$match"}"
+  done
+  printf '%s%s' "$out" "$rest"
+}
+
 # First matching pattern, if any, replaces the path in later report lines.
 # Every match also gets its own "path redacted (pattern N)" line.
+# A real session id in the path replaces it with "path redacted (session id)".
 scan_path() {
-  local f="$1" pat grc
-  local n=0
+  local f="$1" pat grc uuid id_lc
+  local n=0 session_hit=0 urc
   display_path=$f
   printf '%s\n' "$f" > "$pathfile"
   while IFS= read -r pat || [[ -n "${pat:-}" ]]; do
@@ -134,6 +148,32 @@ scan_path() {
       printf 'path redacted (pattern %s)\n' "$n" >> "$report"
     fi
   done < "$patterns"
+
+  # Same UUID pattern and transcript lookup as the staged-content check.
+  set +e
+  grep -a -o -E -i '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' "$pathfile" > "$hits"
+  urc=$?
+  set -e
+  if [[ "$urc" -ge 2 ]]; then
+    echo "FAIL: session-id grep failed (exit ${urc})" >&2
+    exit 1
+  fi
+  if [[ "$urc" -eq 0 ]]; then
+    while IFS= read -r uuid || [[ -n "${uuid:-}" ]]; do
+      [[ -n "$uuid" ]] || continue
+      id_lc=$(printf '%s' "$uuid" | tr '[:upper:]' '[:lower:]')
+      if compgen -G "${projects}/*/${id_lc}.jsonl" > /dev/null; then
+        session_hit=1
+        break
+      fi
+    done < "$hits"
+  fi
+  if [[ "$session_hit" -eq 1 ]]; then
+    display_path="path redacted (session id)"
+    printf 'path redacted (session id)\n' >> "$report"
+  elif [[ "$display_path" == "$f" ]]; then
+    display_path=$(shorten_uuid_text "$f")
+  fi
 }
 
 # Notebook directories win over the shipped basenames, so trials/wake-smoke.js

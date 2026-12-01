@@ -2,24 +2,28 @@
 
 Run `scripts/privacy-check.sh` from the repository root after `git add` and before `git commit`.
 
-The script reads `.scrub-values`. That file is gitignored, must exist, and must be non-empty. Put one extended regular expression per line. Names, machine names, and other private identifiers belong only in that file. Do not copy them into the script, this runbook, or a commit.
+Opt in to the git hook with `git config core.hooksPath .githooks`.
 
-The script looks at staged files only:
+The script reads `.scrub-values`. That file is gitignored, must exist, and must be non-empty. Put one extended regular expression per line. Blank lines and `#` comments are ignored. Names, machine names, and other private identifiers belong only in that file. Do not copy them into the script, this runbook, or a commit.
 
-1. It matches each staged file against `.scrub-values`.
-2. It flags a UUID when a transcript file with that id is present in the local Claude projects directory.
-3. It reports gendered third-person pronouns, and a few broken phrases left by an earlier mechanical replacement. Fix each sentence by hand. The script does not rewrite text.
+The script looks at staged blobs only. It does not read unstaged working-tree edits.
 
-No output and an exit code of 0 means the staged files passed. Any report exits 1. A missing or empty `.scrub-values` fails immediately: a check that scans nothing must not report success.
+1. It matches each staged blob against `.scrub-values` and reports `file:line` plus the pattern number.
+2. It flags a UUID when a lowercase transcript file with that id is present under `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects`. The report shows `file:line` and a truncated id. A projects directory with no `*.jsonl` files fails the check.
+3. It reports gendered third-person pronouns, using word boundaries, and a few broken phrases left by an earlier mechanical replacement. Fix each sentence by hand. The script does not rewrite text.
+
+No output and an exit code of 0 means the staged files passed. Any report exits 1. A missing or empty `.scrub-values`, a pattern grep cannot compile, or a pattern list that is only blanks and comments fails immediately.
+
+Fixture tests: `bash scripts/privacy-check.test.sh` from the repository root. This repository's CI does not run shell tests, so run that script locally before pushing a change to the check.
 
 ## Ownership table
 
-This checklist is what enforces the ownership table from `docs/adr/0002-ship-plugin-not-lab.md`. Nothing in the tree fails the commit automatically when a lab file comes back. `.gitignore` only blocks a future add.
+This checklist is what enforces the ownership table from `docs/adr/0002-ship-plugin-not-lab.md`. The script fails the commit when a staged path is notebook-only. `.gitignore` also blocks a future add.
 
 Runtime files are owned here and mirror out to the lab notebook. Proof files, design specs, trials, evaluation receipts, and pitch material stay in the notebook.
 
-Owned here: `handoff-core.js`, `handoff-tools.js`, `handoff-daemon.js`, `handoff-contract.js`, `handoff-relay.js`, `handoff-jwt.js`, `handoff-tool-schemas.js`, `mcp-handoff.js`, `server.js`, `bin/`, `hooks/`, `plugin.json`, and `mcp.json`.
+Owned here: `handoff-core.js`, `handoff-tools.js`, `handoff-daemon.js`, `handoff-contract.js`, `handoff-relay.js`, `handoff-jwt.js`, `handoff-tool-schemas.js`, `mcp-handoff.js`, `server.js`, `bin/`, `hooks/`, `plugin.json`, `mcp.json`, `wake-smoke.js`, `notify-smoke.js`, `capability-probe-smoke.js`, and `role-smoke.js`.
 
-Not here: `*-smoke.js`, `protocol-test.js`, `drift-eval.js`, `forwarder-runbook.js`, `*-SPEC.md`, `THREAT-MODEL.md`, trials, calibration receipts, pitch notes, and the personal deploy runbook.
+Not here: other `*-smoke.js`, `protocol-test.js`, `drift-eval.js`, `forwarder-runbook.js`, `*-SPEC.md`, `THREAT-MODEL.md`, `trials/`, `mcp-roundtrip-evals/calibrations/`, `product-validation-evals/`, `APP-INTERNALS.md`, `EXPERIMENT-BRIEF.md`, `INTERVIEWS.md`, `VALIDATION.md`, `WORKER_PROOF.md`, and `deploy/ACCESS-SETUP.md`.
 
-A proof that exists only in the notebook is correct. Do not copy it back into this repository.
+The four platform-sensitive smokes are runtime proofs and stay in this repository. `envelope-test.js` is not part of this tree; the script still allows that filename so it is not treated as a notebook-only proof. Do not copy notebook-only proofs back here.

@@ -71,3 +71,7 @@ algorithms only. The tunnel's ingress is path-scoped. Details and known limitati
 
 Working software, young. Tier 1 has been in daily use; tier 2 is new. It is MIT licensed and
 self-hosted, so you can read every line that touches your data.
+
+## Before every commit
+
+Run `scripts/privacy-check.sh`. When and how, including the opt-in hook: [docs/runbooks/pre-commit-privacy-check.md](docs/runbooks/pre-commit-privacy-check.md).

@@ -51,7 +51,7 @@ own or lead the proofs**, and an agent that restores them here has broken this A
 
 `.gitignore` stops future adds; `git rm --cached` in `95a7ae3` and `fd06228` removed what was
 already tracked. Neither touches history — see the publication gate below. The ownership table is
-enforced during review. There is no automated check
+the reviewer checklist in `docs/runbooks/pre-commit-privacy-check.md`. There is no automated check
 that fails when a smoke file reappears here. **That is a known soft spot.**
 
 ## Coupling to the publication gate

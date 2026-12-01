@@ -19,9 +19,10 @@ CONTEXT-PACKAGE.md
 # and the bridge self-installs slash commands. Neither belongs in the repo.
 HANDOFF.md
 .claude/
-# Escaped-value list for the pre-commit named-identifier check. Values only, never ships.
-# The check requires this file to exist and be nonempty; a fresh clone must
+# Escaped-value list for scripts/privacy-check.sh. Values only, never ships.
+# scripts/privacy-check.sh requires this file to exist and be nonempty; a fresh clone must
 # create it before committing, so an inert check fails loud instead of reporting success.
+# See docs/runbooks/pre-commit-privacy-check.md.
 .scrub-values
 # Local paths for mirroring runtime files to the notebook. Values only, never ships.
 .repo-paths

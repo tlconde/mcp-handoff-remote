@@ -57,6 +57,13 @@ no_secret() {
   ! grep -F -e "$token" -e "$uuid" -e "$(printf '%s' "$uuid" | tr '[:lower:]' '[:upper:]')" "$out" "$err"
 }
 
+# A missing UTF-8 locale warns and still exits 0. That line is not a finding.
+stderr_clean() {
+  local extra
+  extra=$(grep -v -x 'WARN: C.UTF-8 is unavailable; case-insensitive matching covers ASCII only' "$err" || true)
+  [[ -z "$extra" ]]
+}
+
 # --- malformed pattern -------------------------------------------------------
 dir="$work/malformed"
 home="$work/home-malformed"
@@ -181,7 +188,7 @@ hash=$(git -C "$dir" hash-object -w "$dir/staged-only.txt")
 printf 'base\nstaged line\n%s\n' "$token" > "$dir/notes.txt"
 git -C "$dir" update-index --cacheinfo "100644,${hash},notes.txt"
 run_check "$dir" "$home" "$claude"
-if [[ "$last_rc" -eq 0 ]] && [[ ! -s "$out" ]] && [[ ! -s "$err" ]]; then
+if [[ "$last_rc" -eq 0 ]] && [[ ! -s "$out" ]] && stderr_clean; then
   ok partial-staging
 else
   bad partial-staging "$last_rc" "$out" "$err"
@@ -216,7 +223,7 @@ printf '\n# %s\n\nnomatchpatternXYZ\n' "$token" > "$dir/.scrub-values"
 printf 'hello another therefore\n%s sits here\n' "$token" > "$dir/notes.txt"
 git -C "$dir" add notes.txt
 run_check "$dir" "$home" "$claude"
-if [[ "$last_rc" -eq 0 ]] && [[ ! -s "$err" ]]; then
+if [[ "$last_rc" -eq 0 ]] && stderr_clean; then
   ok blank-line-in-scrub-values
 else
   bad blank-line-in-scrub-values "$last_rc" "$out" "$err"
@@ -289,7 +296,7 @@ for shipped in wake-smoke.js notify-smoke.js capability-probe-smoke.js role-smok
 done
 git -C "$dir" add -- wake-smoke.js notify-smoke.js capability-probe-smoke.js role-smoke.js envelope-test.js
 run_check "$dir" "$home" "$claude"
-if [[ "$last_rc" -eq 0 ]] && [[ ! -s "$err" ]]; then
+if [[ "$last_rc" -eq 0 ]] && stderr_clean; then
   ok shipped-smokes-allowed
 else
   bad shipped-smokes-allowed "$last_rc" "$out" "$err"
@@ -327,7 +334,7 @@ printf 'fixture %s\n' "$uuid" > "$dir/fixture.txt"
 printf 'clean\n' > "$dir/$name"
 git -C "$dir" add -- notes.txt fixture.txt "$name"
 run_check "$dir" "$home" "$claude"
-if [[ "$last_rc" -eq 0 ]] && [[ ! -s "$out" ]] && [[ ! -s "$err" ]] && no_secret; then
+if [[ "$last_rc" -eq 0 ]] && [[ ! -s "$out" ]] && stderr_clean && no_secret; then
   ok clean-pass
 else
   bad clean-pass "$last_rc" "$out" "$err"
@@ -500,7 +507,7 @@ printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
 head_oid=$(git -C "$dir" rev-parse HEAD)
 git -C "$dir" update-index --add --cacheinfo "160000,${head_oid},vendor/lib"
 run_check "$dir" "$home" "$claude"
-if [[ "$last_rc" -eq 0 ]] && [[ ! -s "$out" ]] && [[ ! -s "$err" ]]; then
+if [[ "$last_rc" -eq 0 ]] && [[ ! -s "$out" ]] && stderr_clean; then
   ok skip-submodule
 else
   bad skip-submodule "$last_rc" "$out" "$err"
@@ -538,6 +545,108 @@ if [[ "$last_rc" -ne 0 ]] && grep -q 'pattern 1 matches the empty string' "$err"
   ok empty-string-pattern
 else
   bad empty-string-pattern "$last_rc" "$out" "$err"
+fi
+
+# --- a symlink replaced by a regular file is a type change (T) --------------
+dir="$work/type-change"
+home="$work/home-type-change"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' "$token" > "$dir/.scrub-values"
+ln -s README.md "$dir/was-link.txt"
+git -C "$dir" add was-link.txt
+git -C "$dir" -c user.email=privacy-check@example.com -c user.name='Privacy Check' commit -q -m link
+rm "$dir/was-link.txt"
+printf 'see %s\n' "$token" > "$dir/was-link.txt"
+git -C "$dir" add was-link.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -q 'PRIVACY: was-link.txt:1: pattern 1' "$err" && no_secret; then
+  ok type-change-symlink-to-file
+else
+  bad type-change-symlink-to-file "$last_rc" "$out" "$err"
+fi
+
+dir="$work/type-change-trials"
+home="$work/home-type-change-trials"
+claude="$home/cfg"
+mkdir -p "$dir/trials" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+ln -s ../README.md "$dir/trials/note.md"
+git -C "$dir" add trials/note.md
+git -C "$dir" -c user.email=privacy-check@example.com -c user.name='Privacy Check' commit -q -m link
+rm "$dir/trials/note.md"
+printf 'lab\n' > "$dir/trials/note.md"
+git -C "$dir" add trials/note.md
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'NOTEBOOK-ONLY: trials/note.md' "$err"; then
+  ok type-change-trials-notebook
+else
+  bad type-change-trials-notebook "$last_rc" "$out" "$err"
+fi
+
+# --- CR-only line endings must stay separate patterns ------------------------
+dir="$work/cr-only"
+home="$work/home-cr-only"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\r%s' "$token" 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'see %s\n' "$token" > "$dir/notes.txt"
+git -C "$dir" add notes.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -q 'PRIVACY: notes.txt:1: pattern 1' "$err" && no_secret; then
+  ok cr-only-scrub-values
+else
+  bad cr-only-scrub-values "$last_rc" "$out" "$err"
+fi
+
+# --- notebook directory names are matched without case -----------------------
+dir="$work/trials-case"
+home="$work/home-trials-case"
+claude="$home/cfg"
+mkdir -p "$dir/Trials" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'lab\n' > "$dir/Trials/x"
+git -C "$dir" add -- Trials/x
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'NOTEBOOK-ONLY: Trials/x' "$err"; then
+  ok notebook-path-case
+else
+  bad notebook-path-case "$last_rc" "$out" "$err"
+fi
+
+# --- non-ASCII case fold when a UTF-8 locale exists -------------------------
+dir="$work/utf8-case"
+home="$work/home-utf8-case"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+folded='zzfaçade'
+folded_hit='ZZFAÇADE'
+printf '%s\n' "$folded" > "$dir/.scrub-values"
+printf 'owner %s\n' "$folded_hit" > "$dir/notes.txt"
+git -C "$dir" add notes.txt
+run_check "$dir" "$home" "$claude"
+if LC_ALL=C.UTF-8 locale >/dev/null 2>&1; then
+  if [[ "$last_rc" -ne 0 ]] && grep -q 'PRIVACY: notes.txt:1: pattern 1' "$err" && ! grep -F -e "$folded" -e "$folded_hit" "$out" "$err"; then
+    ok non-ascii-case-fold
+  else
+    bad non-ascii-case-fold "$last_rc" "$out" "$err"
+  fi
+else
+  if [[ "$last_rc" -eq 0 ]] && grep -q 'WARN: C.UTF-8 is unavailable' "$err" && ! grep -q 'PRIVACY:' "$err"; then
+    ok non-ascii-case-fold
+  else
+    bad non-ascii-case-fold "$last_rc" "$out" "$err"
+  fi
 fi
 
 printf 'passed %s, failed %s\n' "$pass" "$fail"

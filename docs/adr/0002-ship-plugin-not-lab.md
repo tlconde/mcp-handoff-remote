@@ -51,8 +51,7 @@ own or lead the proofs**, and an agent that restores them here has broken this A
 
 `.gitignore` stops future adds; `git rm --cached` in `95a7ae3` and `fd06228` removed what was
 already tracked. Neither touches history — see the publication gate below. The ownership table is
-the reviewer checklist in `docs/runbooks/pre-commit-privacy-check.md`. A local, opt-in hook
-enforces this; CI does not.
+enforced by scripts/privacy-check.sh via the opt-in hook (see the runbook); CI does not.
 
 ## Coupling to the publication gate
 

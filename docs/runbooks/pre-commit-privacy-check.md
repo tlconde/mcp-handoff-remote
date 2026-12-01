@@ -4,7 +4,7 @@ Run `scripts/privacy-check.sh` from the repository root after `git add` and befo
 
 Opt in to the git hook with `git config core.hooksPath .githooks`.
 
-The script reads `.scrub-values`. That file is gitignored, must exist, and must be non-empty. Put one extended regular expression per line. Blank lines and `#` comments are ignored. A leading UTF-8 BOM and CR bytes are stripped before a line is used. Matching is case-insensitive. A pattern that can match the empty string is rejected. Names, machine names, and other private identifiers belong only in that file. Do not copy them into the script, this runbook, or a commit.
+The script reads `.scrub-values`. That file is gitignored, must exist, and must be non-empty. Put one extended regular expression per line. Blank lines and lines that start with `#`, after optional spaces, are comments and are ignored. A pattern that starts with `#` has to be written `\#`. Trailing spaces are kept. A leading UTF-8 BOM is stripped. CRLF and a CR-only line ending are turned into newlines before a line is used. Matching is case-insensitive. The script uses `C.UTF-8` when that locale is installed, so letters outside ASCII fold. If it is not installed, the script warns and folds ASCII only. A pattern that can match the empty string is rejected. UTF-16 files are not scanned. Names, machine names, and other private identifiers belong only in that file. Do not copy them into the script, this runbook, or a commit.
 
 The script looks at staged blobs only. It does not read unstaged working-tree edits.
 

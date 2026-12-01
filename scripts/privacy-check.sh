@@ -2,7 +2,14 @@
 # Pre-commit privacy check. Private patterns are read from untracked .scrub-values.
 # See docs/runbooks/pre-commit-privacy-check.md.
 set -euo pipefail
-export LC_ALL=C
+# Case-insensitive grep folds letters outside ASCII only in a UTF-8 locale.
+# C folds ASCII only. Prefer C.UTF-8, and say so when it is not installed.
+if LC_ALL=C.UTF-8 locale >/dev/null 2>&1; then
+  export LC_ALL=C.UTF-8
+else
+  export LC_ALL=C
+  echo "WARN: C.UTF-8 is unavailable; case-insensitive matching covers ASCII only" >&2
+fi
 umask 077
 
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
@@ -21,17 +28,20 @@ onepat=$(mktemp)
 hits=$(mktemp)
 rawdiff=$(mktemp)
 pathfile=$(mktemp)
-cleanup() { rm -f "$patterns" "$rawpat" "$blob" "$report" "$onepat" "$hits" "$rawdiff" "$pathfile"; }
+endings=$(mktemp)
+cleanup() { rm -f "$patterns" "$rawpat" "$blob" "$report" "$onepat" "$hits" "$rawdiff" "$pathfile" "$endings"; }
 trap cleanup EXIT
 
-# A leading UTF-8 BOM, or a CR left by CRLF, becomes part of the expression and
-# the pattern then matches nothing. Strip both before the lines are compiled.
+# A leading UTF-8 BOM becomes part of the first expression. CRLF is one line
+# ending, so the CR before a newline is removed first. A lone CR is then turned
+# into a newline. Deleting every CR would join a CR-only list into one pattern.
 bom=$(head -c 3 .scrub-values | od -An -tx1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
 if [[ "$bom" == "efbbbf" ]]; then
-  tail -c +4 .scrub-values | tr -d '\r' > "$rawpat"
+  tail -c +4 .scrub-values > "$endings"
 else
-  tr -d '\r' < .scrub-values > "$rawpat"
+  cp .scrub-values "$endings"
 fi
+awk '{ sub(/\r$/, ""); print }' "$endings" | tr '\r' '\n' > "$rawpat"
 
 # Drop blank lines and # comments before the pattern file is used. A blank
 # pattern matches every line, and a comment is not a pattern.
@@ -129,38 +139,48 @@ scan_path() {
 # Notebook directories win over the shipped basenames, so trials/wake-smoke.js
 # stays notebook-only. The whole mcp-roundtrip-evals tree is lab material.
 is_notebook_only() {
-  local f="$1" base
+  local f="$1" base notebook=1 restore=0
   base="${f##*/}"
+  # Directory and basename rules are case-insensitive. Trials/x is notebook-only.
+  # The option is restored before return so it does not leak to the caller.
+  if ! shopt -q nocasematch; then
+    restore=1
+    shopt -s nocasematch
+  fi
   case "$f" in
     trials|trials/*|*/trials|*/trials/*)
-      return 0
+      notebook=0
       ;;
     product-validation-evals|product-validation-evals/*|*/product-validation-evals|*/product-validation-evals/*)
-      return 0
+      notebook=0
       ;;
     mcp-roundtrip-evals|mcp-roundtrip-evals/*|*/mcp-roundtrip-evals|*/mcp-roundtrip-evals/*)
-      return 0
+      notebook=0
       ;;
     deploy/ACCESS-SETUP.md|*/deploy/ACCESS-SETUP.md)
-      return 0
+      notebook=0
       ;;
   esac
-  case "$base" in
-    wake-smoke.js|notify-smoke.js|capability-probe-smoke.js|role-smoke.js|envelope-test.js)
-      return 1
-      ;;
-  esac
-  case "$base" in
-    *-smoke.js|protocol-test.js|drift-eval.js|forwarder-runbook.js|*-SPEC.md|THREAT-MODEL.md|APP-INTERNALS.md|EXPERIMENT-BRIEF.md|INTERVIEWS.md|VALIDATION.md|WORKER_PROOF.md)
-      return 0
-      ;;
-  esac
-  return 1
+  if [[ "$notebook" -eq 1 ]]; then
+    case "$base" in
+      wake-smoke.js|notify-smoke.js|capability-probe-smoke.js|role-smoke.js|envelope-test.js)
+        notebook=1
+        ;;
+      *-smoke.js|protocol-test.js|drift-eval.js|forwarder-runbook.js|*-SPEC.md|THREAT-MODEL.md|APP-INTERNALS.md|EXPERIMENT-BRIEF.md|INTERVIEWS.md|VALIDATION.md|WORKER_PROOF.md)
+        notebook=0
+        ;;
+    esac
+  fi
+  if [[ "$restore" -eq 1 ]]; then
+    shopt -u nocasematch
+  fi
+  return "$notebook"
 }
 
 # Blob ids come from the raw diff so a path like 0:README.md is not read as
 # "stage 0 of README.md". Mode 160000 is a gitlink and has no blob to scan.
-if ! git -c core.quotePath=false diff --cached --raw -z --abbrev=40 --diff-filter=ACMR > "$rawdiff"; then
+# T is a type change. Without it, a symlink replaced by a regular file is skipped.
+if ! git -c core.quotePath=false diff --cached --raw -z --abbrev=40 --diff-filter=ACMRT > "$rawdiff"; then
   echo "FAIL: cannot list staged files" >&2
   exit 1
 fi

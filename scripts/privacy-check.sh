@@ -14,18 +14,29 @@ if [[ ! -s .scrub-values ]]; then
 fi
 
 patterns=$(mktemp)
+rawpat=$(mktemp)
 blob=$(mktemp)
 report=$(mktemp)
-names=$(mktemp)
 onepat=$(mktemp)
 hits=$(mktemp)
-cleanup() { rm -f "$patterns" "$blob" "$report" "$names" "$onepat" "$hits"; }
+rawdiff=$(mktemp)
+pathfile=$(mktemp)
+cleanup() { rm -f "$patterns" "$rawpat" "$blob" "$report" "$onepat" "$hits" "$rawdiff" "$pathfile"; }
 trap cleanup EXIT
+
+# A leading UTF-8 BOM, or a CR left by CRLF, becomes part of the expression and
+# the pattern then matches nothing. Strip both before the lines are compiled.
+bom=$(head -c 3 .scrub-values | od -An -tx1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+if [[ "$bom" == "efbbbf" ]]; then
+  tail -c +4 .scrub-values | tr -d '\r' > "$rawpat"
+else
+  tr -d '\r' < .scrub-values > "$rawpat"
+fi
 
 # Drop blank lines and # comments before the pattern file is used. A blank
 # pattern matches every line, and a comment is not a pattern.
 set +e
-grep -a -E -v '^[[:space:]]*(#|$)' .scrub-values > "$patterns"
+grep -a -E -v '^[[:space:]]*(#|$)' "$rawpat" > "$patterns"
 src=$?
 set -e
 if [[ "$src" -ge 2 ]]; then
@@ -48,6 +59,26 @@ if [[ "$vrc" -ge 2 ]]; then
   exit 1
 fi
 
+# A pattern that matches the empty string matches every line. `q*` is one.
+n=0
+while IFS= read -r pat || [[ -n "${pat:-}" ]]; do
+  n=$((n + 1))
+  printf '%s\n' "$pat" > "$onepat"
+  printf '\n' > "$hits"
+  set +e
+  grep -a -i -E -q -f "$onepat" "$hits"
+  erc=$?
+  set -e
+  if [[ "$erc" -ge 2 ]]; then
+    echo "FAIL: malformed pattern in .scrub-values (pattern ${n}, grep exit ${erc})" >&2
+    exit 1
+  fi
+  if [[ "$erc" -eq 0 ]]; then
+    echo "FAIL: pattern ${n} matches the empty string" >&2
+    exit 1
+  fi
+done < "$patterns"
+
 projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
 have_jsonl=0
 if [[ -d "$projects" ]]; then
@@ -63,18 +94,57 @@ fi
 # Same alternation as the retired AGENTS.md check. Stored as hex so this file
 # does not contain the words it reports. Word boundaries keep matches inside
 # "another" and "therefore" from counting, and from hiding a real match.
+# Matching is case-insensitive, as the retired check's grep -i was.
 pronoun_alt=$(printf '\x73\x68\x65|\x68\x65\x72|\x68\x65\x72\x73|\x68\x65\x72\x73\x65\x6c\x66|\x68\x65|\x68\x69\x6d|\x68\x69\x73')
 pronoun_re="\\b(${pronoun_alt})\\b"
 residue_re=$(printf '\x66\x6f\x72 \x74\x68\x65\x69\x72[.:,]|\x69\x73 \x66\x6f\x72 \x74\x68\x65\x69\x72|\x74\x68\x65\x79 \x6f\x70\x65\x6e\x73|\x74\x68\x65\x79 \x72\x75\x6e\x73|\x74\x68\x65\x79 \x77\x61\x73')
 
-# -z and quotePath=false keep non-ASCII names intact. ACMR is the staged set.
-git -c core.quotePath=false diff --cached --name-only -z --diff-filter=ACMR > "$names"
+# First matching pattern, if any, replaces the path in later report lines.
+# Every match also gets its own "path redacted (pattern N)" line.
+scan_path() {
+  local f="$1" pat grc
+  local n=0
+  display_path=$f
+  printf '%s\n' "$f" > "$pathfile"
+  while IFS= read -r pat || [[ -n "${pat:-}" ]]; do
+    n=$((n + 1))
+    printf '%s\n' "$pat" > "$onepat"
+    set +e
+    grep -a -i -E -q -f "$onepat" "$pathfile"
+    grc=$?
+    set -e
+    if [[ "$grc" -ge 2 ]]; then
+      echo "FAIL: scrub grep failed on pattern ${n} (exit ${grc})" >&2
+      exit 1
+    fi
+    if [[ "$grc" -eq 0 ]]; then
+      if [[ "$display_path" == "$f" ]]; then
+        display_path="path redacted (pattern ${n})"
+      fi
+      printf 'path redacted (pattern %s)\n' "$n" >> "$report"
+    fi
+  done < "$patterns"
+}
 
-# Notebook-only paths from the ownership table, minus the four shipped smokes
-# and envelope-test.js. Those five are runtime and may be staged.
+# Notebook directories win over the shipped basenames, so trials/wake-smoke.js
+# stays notebook-only. The whole mcp-roundtrip-evals tree is lab material.
 is_notebook_only() {
   local f="$1" base
   base="${f##*/}"
+  case "$f" in
+    trials|trials/*|*/trials|*/trials/*)
+      return 0
+      ;;
+    product-validation-evals|product-validation-evals/*|*/product-validation-evals|*/product-validation-evals/*)
+      return 0
+      ;;
+    mcp-roundtrip-evals|mcp-roundtrip-evals/*|*/mcp-roundtrip-evals|*/mcp-roundtrip-evals/*)
+      return 0
+      ;;
+    deploy/ACCESS-SETUP.md|*/deploy/ACCESS-SETUP.md)
+      return 0
+      ;;
+  esac
   case "$base" in
     wake-smoke.js|notify-smoke.js|capability-probe-smoke.js|role-smoke.js|envelope-test.js)
       return 1
@@ -85,36 +155,50 @@ is_notebook_only() {
       return 0
       ;;
   esac
-  case "$f" in
-    trials|trials/*|*/trials|*/trials/*)
-      return 0
-      ;;
-    product-validation-evals|product-validation-evals/*|*/product-validation-evals|*/product-validation-evals/*)
-      return 0
-      ;;
-    mcp-roundtrip-evals/calibrations|mcp-roundtrip-evals/calibrations/*|*/mcp-roundtrip-evals/calibrations|*/mcp-roundtrip-evals/calibrations/*)
-      return 0
-      ;;
-    deploy/ACCESS-SETUP.md|*/deploy/ACCESS-SETUP.md)
-      return 0
-      ;;
-  esac
   return 1
 }
 
-while IFS= read -r -d '' f; do
-  [[ -n "$f" ]] || continue
-  if is_notebook_only "$f"; then
-    printf 'NOTEBOOK-ONLY: %s\n' "$f" >> "$report"
-  fi
+# Blob ids come from the raw diff so a path like 0:README.md is not read as
+# "stage 0 of README.md". Mode 160000 is a gitlink and has no blob to scan.
+if ! git -c core.quotePath=false diff --cached --raw -z --abbrev=40 --diff-filter=ACMR > "$rawdiff"; then
+  echo "FAIL: cannot list staged files" >&2
+  exit 1
+fi
 
-  if ! git cat-file -p ":${f}" > "$blob" 2>/dev/null; then
-    echo "FAIL: cannot read staged content" >&2
+display_path=
+exec 3< "$rawdiff"
+while IFS= read -r -d '' meta <&3; do
+  [[ -n "$meta" ]] || continue
+  if [[ "$meta" != :* ]]; then
+    echo "FAIL: unreadable staged diff record" >&2
+    exit 1
+  fi
+  newmode=$(printf '%s\n' "$meta" | awk '{print $2}')
+  newsha=$(printf '%s\n' "$meta" | awk '{print $4}')
+  status=$(printf '%s\n' "$meta" | awk '{print $5}')
+  if [[ "$status" == R* || "$status" == C* ]]; then
+    IFS= read -r -d '' _old <&3 || { echo "FAIL: staged rename is missing a path" >&2; exit 1; }
+    IFS= read -r -d '' f <&3 || { echo "FAIL: staged rename is missing a path" >&2; exit 1; }
+  else
+    IFS= read -r -d '' f <&3 || { echo "FAIL: staged diff is missing a path" >&2; exit 1; }
+  fi
+  [[ -n "$f" ]] || continue
+
+  scan_path "$f"
+  if is_notebook_only "$f"; then
+    printf 'NOTEBOOK-ONLY: %s\n' "$display_path" >> "$report"
+  fi
+  # A submodule entry is a commit id, not a file blob.
+  if [[ "$newmode" == "160000" ]]; then
+    continue
+  fi
+  if ! git cat-file blob "$newsha" > "$blob" 2>/dev/null; then
+    echo "FAIL: cannot read staged content: ${display_path}" >&2
     exit 1
   fi
 
   set +e
-  grep -a -n -o -E "$pronoun_re" "$blob" > "$hits"
+  grep -a -n -o -E -i "$pronoun_re" "$blob" > "$hits"
   prc=$?
   set -e
   if [[ "$prc" -ge 2 ]]; then
@@ -126,12 +210,12 @@ while IFS= read -r -d '' f; do
       lineno="${row%%:*}"
       word="${row#*:}"
       [[ -n "$lineno" && -n "$word" ]] || continue
-      printf 'PRONOUN: %s:%s: %s\n' "$f" "$lineno" "$word" >> "$report"
+      printf 'PRONOUN: %s:%s: %s\n' "$display_path" "$lineno" "$word" >> "$report"
     done < "$hits"
   fi
 
   set +e
-  grep -a -n -o -E "$residue_re" "$blob" > "$hits"
+  grep -a -n -o -E -i "$residue_re" "$blob" > "$hits"
   rrc=$?
   set -e
   if [[ "$rrc" -ge 2 ]]; then
@@ -142,7 +226,7 @@ while IFS= read -r -d '' f; do
     while IFS= read -r row; do
       lineno="${row%%:*}"
       [[ -n "$lineno" ]] || continue
-      printf 'RESIDUE: %s:%s\n' "$f" "$lineno" >> "$report"
+      printf 'RESIDUE: %s:%s\n' "$display_path" "$lineno" >> "$report"
     done < "$hits"
   fi
 
@@ -151,7 +235,7 @@ while IFS= read -r -d '' f; do
     n=$((n + 1))
     printf '%s\n' "$pat" > "$onepat"
     set +e
-    grep -a -n -E -f "$onepat" "$blob" > "$hits"
+    grep -a -n -E -i -f "$onepat" "$blob" > "$hits"
     grc=$?
     set -e
     if [[ "$grc" -ge 2 ]]; then
@@ -162,7 +246,7 @@ while IFS= read -r -d '' f; do
       while IFS= read -r row; do
         lineno="${row%%:*}"
         [[ "$lineno" =~ ^[0-9]+$ ]] || continue
-        printf 'PRIVACY: %s:%s: pattern %s\n' "$f" "$lineno" "$n" >> "$report"
+        printf 'PRIVACY: %s:%s: pattern %s\n' "$display_path" "$lineno" "$n" >> "$report"
       done < "$hits"
     fi
   done < "$patterns"
@@ -182,13 +266,14 @@ while IFS= read -r -d '' f; do
       [[ -n "$lineno" && -n "$uuid" ]] || continue
       id_lc=$(printf '%s' "$uuid" | tr '[:upper:]' '[:lower:]')
       if compgen -G "${projects}/*/${id_lc}.jsonl" > /dev/null; then
-        printf 'REAL SESSION ID: %s:%s: %s...\n' "$f" "$lineno" "${id_lc:0:8}" >> "$report"
+        printf 'REAL SESSION ID: %s:%s: %s...\n' "$display_path" "$lineno" "${id_lc:0:8}" >> "$report"
       fi
     done < "$hits"
   fi
   rm -f "$hits"
   : > "$hits"
-done < "$names"
+done
+exec 3<&-
 
 if [[ -s "$report" ]]; then
   cat "$report" >&2

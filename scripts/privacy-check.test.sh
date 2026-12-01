@@ -333,5 +333,212 @@ else
   bad clean-pass "$last_rc" "$out" "$err"
 fi
 
+# --- mixed-case scrub value --------------------------------------------------
+dir="$work/mixed-case"
+home="$work/home-mixed-case"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+mixed='zzfakeowner'
+mixed_hit='ZZFakeOwner'
+printf '%s\n' "$mixed" > "$dir/.scrub-values"
+printf 'owner %s\n' "$mixed_hit" > "$dir/notes.txt"
+git -C "$dir" add notes.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -q 'PRIVACY: notes.txt:1: pattern 1' "$err" && ! grep -F -e "$mixed" -e "$mixed_hit" "$out" "$err"; then
+  ok mixed-case-scrub-value
+else
+  bad mixed-case-scrub-value "$last_rc" "$out" "$err"
+fi
+
+# --- capitalized pronoun and a capitalized residue phrase --------------------
+dir="$work/cap-pronoun"
+home="$work/home-cap-pronoun"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+she_cap=$(printf '\x53\x68\x65')
+his_cap=$(printf '\x48\x49\x53')
+printf '%s left\n%s\nTHIS history\n' "$she_cap" "$his_cap" > "$dir/caps.txt"
+git -C "$dir" add caps.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -q '^PRONOUN: caps.txt:1: ' "$err" && grep -q '^PRONOUN: caps.txt:2: ' "$err" && ! grep -q 'caps.txt:3:' "$err"; then
+  ok capitalized-pronoun
+else
+  bad capitalized-pronoun "$last_rc" "$out" "$err"
+fi
+
+dir="$work/cap-residue"
+home="$work/home-cap-residue"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+residue_cap=$(printf '\x54\x68\x65\x79 \x6f\x70\x65\x6e\x73')
+printf '%s today\n' "$residue_cap" > "$dir/residue.txt"
+git -C "$dir" add residue.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -q '^RESIDUE: residue.txt:1$' "$err"; then
+  ok capitalized-residue
+else
+  bad capitalized-residue "$last_rc" "$out" "$err"
+fi
+
+# --- CRLF and a leading UTF-8 BOM must not silence a pattern -----------------
+dir="$work/crlf"
+home="$work/home-crlf"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\r\n' "$token" > "$dir/.scrub-values"
+printf 'see %s\n' "$token" > "$dir/notes.txt"
+git -C "$dir" add notes.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -q 'pattern 1' "$err" && no_secret; then
+  ok crlf-scrub-values
+else
+  bad crlf-scrub-values "$last_rc" "$out" "$err"
+fi
+
+dir="$work/bom"
+home="$work/home-bom"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '\357\273\277%s\n' "$token" > "$dir/.scrub-values"
+printf 'see %s\n' "$token" > "$dir/notes.txt"
+git -C "$dir" add notes.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -q 'pattern 1' "$err" && no_secret; then
+  ok bom-scrub-values
+else
+  bad bom-scrub-values "$last_rc" "$out" "$err"
+fi
+
+# --- a scrub value in a path is a hit, and the path is not printed -----------
+dir="$work/path-secret"
+home="$work/home-path-secret"
+claude="$home/cfg"
+mkdir -p "$dir/kept" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' "$token" > "$dir/.scrub-values"
+printf 'clean\n' > "$dir/kept/${token}.txt"
+git -C "$dir" add -- "kept/${token}.txt"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -q 'path redacted (pattern 1)' "$err" && no_secret; then
+  ok path-scrub-value
+else
+  bad path-scrub-value "$last_rc" "$out" "$err"
+fi
+
+dir="$work/path-notebook"
+home="$work/home-path-notebook"
+claude="$home/cfg"
+mkdir -p "$dir/trials" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' "$token" > "$dir/.scrub-values"
+printf 'lab\n' > "$dir/trials/${token}.md"
+git -C "$dir" add -- "trials/${token}.md"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'NOTEBOOK-ONLY: path redacted (pattern 1)' "$err" && grep -F -q 'path redacted (pattern 1)' "$err" && no_secret; then
+  ok notebook-path-redacted
+else
+  bad notebook-path-redacted "$last_rc" "$out" "$err"
+fi
+
+# --- notebook directories beat basename exemptions ---------------------------
+dir="$work/roundtrip"
+home="$work/home-roundtrip"
+claude="$home/cfg"
+mkdir -p "$dir/mcp-roundtrip-evals" "$dir/trials" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'lab\n' > "$dir/mcp-roundtrip-evals/run.js"
+printf 'runtime\n' > "$dir/trials/wake-smoke.js"
+git -C "$dir" add -- mcp-roundtrip-evals/run.js trials/wake-smoke.js
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'NOTEBOOK-ONLY: mcp-roundtrip-evals/run.js' "$err" && grep -F -q 'NOTEBOOK-ONLY: trials/wake-smoke.js' "$err"; then
+  ok notebook-directory-before-basename
+else
+  bad notebook-directory-before-basename "$last_rc" "$out" "$err"
+fi
+
+# --- a path that starts with a stage number is the file, not a stage --------
+dir="$work/stage-name"
+home="$work/home-stage-name"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' "$token" > "$dir/.scrub-values"
+printf 'see %s\n' "$token" > "$dir/0:README.md"
+git -C "$dir" add -- "0:README.md"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -q 'PRIVACY: 0:README.md:1: pattern 1' "$err" && no_secret; then
+  ok stage-number-filename
+else
+  bad stage-number-filename "$last_rc" "$out" "$err"
+fi
+
+# --- a gitlink (mode 160000) is not a blob -----------------------------------
+dir="$work/submodule"
+home="$work/home-submodule"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+head_oid=$(git -C "$dir" rev-parse HEAD)
+git -C "$dir" update-index --add --cacheinfo "160000,${head_oid},vendor/lib"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -eq 0 ]] && [[ ! -s "$out" ]] && [[ ! -s "$err" ]]; then
+  ok skip-submodule
+else
+  bad skip-submodule "$last_rc" "$out" "$err"
+fi
+
+# --- an unreadable blob names the path ---------------------------------------
+dir="$work/unreadable"
+home="$work/home-unreadable"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+tree_oid=$(git -C "$dir" rev-parse 'HEAD^{tree}')
+git -C "$dir" update-index --add --cacheinfo "100644,${tree_oid},gone.txt"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'cannot read staged content: gone.txt' "$err"; then
+  ok unreadable-blob-names-path
+else
+  bad unreadable-blob-names-path "$last_rc" "$out" "$err"
+fi
+
+# --- a pattern that matches the empty string is rejected ---------------------
+dir="$work/empty-pat"
+home="$work/home-empty-pat"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$other_uuid"
+printf 'q*\n' > "$dir/.scrub-values"
+printf 'hello\n' > "$dir/notes.txt"
+git -C "$dir" add notes.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -q 'pattern 1 matches the empty string' "$err"; then
+  ok empty-string-pattern
+else
+  bad empty-string-pattern "$last_rc" "$out" "$err"
+fi
+
 printf 'passed %s, failed %s\n' "$pass" "$fail"
 [[ "$fail" -eq 0 ]]

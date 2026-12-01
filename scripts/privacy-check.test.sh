@@ -7,6 +7,8 @@ export LC_ALL=C
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 token='zzexampletoken'
 uuid='11111111-2222-4333-8444-555555555555'
+dashless='11111111222243338444555555555555'
+near_hex='0123456789abcdeffedcba9876543210'
 other_uuid='00000000-0000-4000-8000-000000000099'
 pronoun=$(printf '\x73\x68\x65')
 pass=0
@@ -145,7 +147,7 @@ upper=$(printf '%s' "$uuid" | tr '[:lower:]' '[:upper:]')
 printf 'see %s\n' "$upper" > "$dir/id.txt"
 git -C "$dir" add id.txt
 run_check "$dir" "$home" "$claude"
-if [[ "$last_rc" -ne 0 ]] && grep -q 'REAL SESSION ID: id.txt:1: 11111111...' "$err" && no_secret; then
+if [[ "$last_rc" -ne 0 ]] && grep -q 'REAL SESSION ID: id.txt:1: 11111111...' "$err" && [[ "$(grep -c 'REAL SESSION ID:' "$err")" -eq 1 ]] && no_secret; then
   ok uppercase-uuid
 else
   bad uppercase-uuid "$last_rc" "$out" "$err"
@@ -748,6 +750,143 @@ if [[ "$last_rc" -ne 0 ]] && grep -F -q 'PRIVACY: hit.txt:1: pattern 1' "$err" &
   ok escaped-literal-dot-plus
 else
   bad escaped-literal-dot-plus "$last_rc" "$out" "$err"
+fi
+
+# A session id with a slash where a dash was must still redact the path.
+no_session_leak() {
+  ! grep -F -e "$dashless" -e "$(printf '%s' "$dashless" | tr '[:lower:]' '[:upper:]')" -e '555555555555' "$out" "$err"
+}
+
+dir="$work/path-split-dash"
+home="$work/home-path-split-dash"
+claude="$home/cfg"
+mkdir -p "$dir/kept/11111111-2222/4333-8444-555555555555" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'clean\n' > "$dir/kept/11111111-2222/4333-8444-555555555555/f.md"
+git -C "$dir" add -- "kept/11111111-2222/4333-8444-555555555555/f.md"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'path redacted (session id)' "$err" && ! grep -F -q '11111111...' "$err" && no_session_leak && no_secret; then
+  ok path-session-id-split-at-dash
+else
+  bad path-session-id-split-at-dash "$last_rc" "$out" "$err"
+fi
+
+# The slash falls inside a hex group, not on a dash.
+dir="$work/path-split-group"
+home="$work/home-path-split-group"
+claude="$home/cfg"
+mkdir -p "$dir/kept/11111111-22/22-4333-8444-555555555555" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'clean\n' > "$dir/kept/11111111-22/22-4333-8444-555555555555/f.md"
+git -C "$dir" add -- "kept/11111111-22/22-4333-8444-555555555555/f.md"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'path redacted (session id)' "$err" && ! grep -F -q '11111111...' "$err" && no_session_leak && no_secret; then
+  ok path-session-id-split-mid-group
+else
+  bad path-session-id-split-mid-group "$last_rc" "$out" "$err"
+fi
+
+dir="$work/path-nodash"
+home="$work/home-path-nodash"
+claude="$home/cfg"
+mkdir -p "$dir/kept" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'clean\n' > "$dir/kept/${dashless}.txt"
+git -C "$dir" add -- "kept/${dashless}.txt"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'path redacted (session id)' "$err" && ! grep -F -q '11111111...' "$err" && no_session_leak && no_secret; then
+  ok path-session-id-nodash
+else
+  bad path-session-id-nodash "$last_rc" "$out" "$err"
+fi
+
+dir="$work/path-nodash-upper"
+home="$work/home-path-nodash-upper"
+claude="$home/cfg"
+mkdir -p "$dir/kept" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+upper_hex=$(printf '%s' "$dashless" | tr '[:lower:]' '[:upper:]')
+printf 'clean\n' > "$dir/kept/${upper_hex}.txt"
+git -C "$dir" add -- "kept/${upper_hex}.txt"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'path redacted (session id)' "$err" && no_session_leak && no_secret; then
+  ok path-session-id-nodash-uppercase
+else
+  bad path-session-id-nodash-uppercase "$last_rc" "$out" "$err"
+fi
+
+# 32 hex that is not a transcript id is not a session finding.
+dir="$work/path-near"
+home="$work/home-path-near"
+claude="$home/cfg"
+mkdir -p "$dir/kept" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'clean\n' > "$dir/kept/${near_hex}.txt"
+git -C "$dir" add -- "kept/${near_hex}.txt"
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -eq 0 ]] && [[ ! -s "$out" ]] && stderr_clean && ! grep -F -q 'path redacted (session id)' "$err"; then
+  ok path-session-id-nodash-near-miss
+else
+  bad path-session-id-nodash-near-miss "$last_rc" "$out" "$err"
+fi
+
+# File text: 32 hex, a slash inside the id, and a 32-hex near miss.
+dir="$work/body-nodash"
+home="$work/home-body-nodash"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'see %s\n' "$dashless" > "$dir/id.txt"
+git -C "$dir" add id.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'REAL SESSION ID: id.txt:1: 11111111...' "$err" && [[ "$(grep -c 'REAL SESSION ID:' "$err")" -eq 1 ]] && no_session_leak && no_secret; then
+  ok body-session-id-nodash
+else
+  bad body-session-id-nodash "$last_rc" "$out" "$err"
+fi
+
+dir="$work/body-split"
+home="$work/home-body-split"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'see 11111111-22/22-4333-8444-555555555555\n' > "$dir/id.txt"
+git -C "$dir" add id.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -ne 0 ]] && grep -F -q 'REAL SESSION ID: id.txt:1: 11111111...' "$err" && no_session_leak && no_secret; then
+  ok body-session-id-split
+else
+  bad body-session-id-split "$last_rc" "$out" "$err"
+fi
+
+dir="$work/body-near"
+home="$work/home-body-near"
+claude="$home/cfg"
+mkdir -p "$dir" "$home"
+new_repo "$dir"
+seed_transcript "$claude" "$uuid"
+printf '%s\n' 'nomatchpatternXYZ' > "$dir/.scrub-values"
+printf 'see %s\n' "$near_hex" > "$dir/id.txt"
+git -C "$dir" add id.txt
+run_check "$dir" "$home" "$claude"
+if [[ "$last_rc" -eq 0 ]] && [[ ! -s "$out" ]] && stderr_clean && ! grep -F -q 'REAL SESSION ID:' "$err"; then
+  ok body-session-id-near-miss
+else
+  bad body-session-id-near-miss "$last_rc" "$out" "$err"
 fi
 
 printf 'passed %s, failed %s\n' "$pass" "$fail"

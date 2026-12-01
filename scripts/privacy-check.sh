@@ -31,7 +31,10 @@ merged=$(mktemp)
 rawdiff=$(mktemp)
 pathfile=$(mktemp)
 endings=$(mktemp)
-cleanup() { rm -f "$patterns" "$rawpat" "$blob" "$report" "$onepat" "$hits" "$bytehits" "$merged" "$rawdiff" "$pathfile" "$endings"; }
+session_ids=$(mktemp)
+hexfile=$(mktemp)
+idhits=$(mktemp)
+cleanup() { rm -f "$patterns" "$rawpat" "$blob" "$report" "$onepat" "$hits" "$bytehits" "$merged" "$rawdiff" "$pathfile" "$endings" "$session_ids" "$hexfile" "$idhits"; }
 trap cleanup EXIT
 
 # A leading UTF-8 BOM becomes part of the first expression. CRLF is one line
@@ -102,6 +105,20 @@ if [[ "$have_jsonl" -ne 1 ]]; then
   echo "FAIL: no *.jsonl transcripts under the Claude projects directory" >&2
   exit 1
 fi
+
+# Transcript ids with the dashes removed, collected once. A path or line is
+# lowercased and every non-hex character is deleted, then these strings are
+# fixed-string matches. That catches an id split by "/" and an id written as
+# 32 hex. Only a 32-hex transcript name is kept, so some other *.jsonl file
+# cannot match a path by accident.
+find "$projects" -type f -name '*.jsonl' -print | while IFS= read -r jsonl; do
+  base="${jsonl##*/}"
+  base="${base%.jsonl}"
+  id_hex=$(printf '%s' "$base" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -cd '0123456789abcdef')
+  if [[ "$id_hex" =~ ^[0-9a-f]{32}$ ]]; then
+    printf '%s\n' "$id_hex"
+  fi
+done | sort -u > "$session_ids"
 
 # Same alternation as the retired AGENTS.md check. Stored as hex so this file
 # does not contain the words it reports. Word boundaries keep matches inside
@@ -193,6 +210,25 @@ scan_path() {
         break
       fi
     done < "$hits"
+  fi
+  # Dashes may be missing, or a slash may sit in the middle of the id.
+  # Lowercase the path, delete every non-hex character, and grep -F that
+  # string for a known transcript id with its dashes removed.
+  if [[ "$session_hit" -eq 0 && -s "$session_ids" ]]; then
+    printf '%s' "$f" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -cd '0123456789abcdef' > "$hexfile"
+    if [[ -s "$hexfile" ]]; then
+      set +e
+      grep -a -F -q -f "$session_ids" "$hexfile"
+      urc=$?
+      set -e
+      if [[ "$urc" -ge 2 ]]; then
+        echo "FAIL: session-id grep failed (exit ${urc})" >&2
+        exit 1
+      fi
+      if [[ "$urc" -eq 0 ]]; then
+        session_hit=1
+      fi
+    fi
   fi
   if [[ "$session_hit" -eq 1 ]]; then
     display_path="path redacted (session id)"
@@ -355,6 +391,32 @@ while IFS= read -r -d '' meta <&3; do
         printf 'REAL SESSION ID: %s:%s: %s...\n' "$display_path" "$lineno" "${id_lc:0:8}" >> "$report"
       fi
     done < "$hits"
+  fi
+  # Same dashless match as scan_path, kept per line so the report still has a
+  # line number. Joining every hex digit in the file would glue unrelated
+  # numbers into a transcript id.
+  if [[ -s "$session_ids" ]]; then
+    LC_ALL=C tr '[:upper:]' '[:lower:]' < "$blob" | LC_ALL=C tr -cd '0123456789abcdef'$'\n' > "$hexfile"
+    set +e
+    grep -a -F -n -o -f "$session_ids" "$hexfile" > "$idhits"
+    urc=$?
+    set -e
+    if [[ "$urc" -ge 2 ]]; then
+      echo "FAIL: session-id grep failed (exit ${urc})" >&2
+      exit 1
+    fi
+    if [[ "$urc" -eq 0 ]]; then
+      while IFS= read -r row || [[ -n "${row:-}" ]]; do
+        lineno="${row%%:*}"
+        id_hex="${row#*:}"
+        [[ "$lineno" =~ ^[0-9]+$ && "$id_hex" =~ ^[0-9a-f]{32}$ ]] || continue
+        report_line=$(printf 'REAL SESSION ID: %s:%s: %s...' "$display_path" "$lineno" "${id_hex:0:8}")
+        if grep -a -F -x -q -e "$report_line" "$report"; then
+          continue
+        fi
+        printf '%s\n' "$report_line" >> "$report"
+      done < "$idhits"
+    fi
   fi
   rm -f "$hits"
   : > "$hits"

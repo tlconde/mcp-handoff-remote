@@ -11,7 +11,7 @@ maintainer's disk (gitignored / notebook) and do not ship.
 ## Proof ownership and mirror direction
 
 The first version of this decision named what leaves and not who keeps it, and that gap produced a
-live contradiction: `AGENTS.md` went on listing `*-smoke.js` and `protocol-test.js` as shared code
+live contradiction: the [old agent guide](https://github.com/tlconde/mcp-handoff-remote/blob/650cf7f1567d4f2c49f3ca9400d7f8568d720ec6/AGENTS.md) went on listing `*-smoke.js` and `protocol-test.js` as shared code
 that **this repo leads**, while the same files were no longer tracked here at all. An agent could
 comply with this ADR and still be instructed to mirror the lab back in.
 
@@ -51,15 +51,14 @@ own or lead the proofs**, and an agent that restores them here has broken this A
 
 `.gitignore` stops future adds; `git rm --cached` in `95a7ae3` and `fd06228` removed what was
 already tracked. Neither touches history — see the publication gate below. The ownership table is
-enforced by `AGENTS.md`, which agents read before acting, and by nothing else: there is no check
-that fails when a smoke file reappears here. **That is a known soft spot.**
+enforced by scripts/privacy-check.sh via the opt-in hook (see the runbook); CI does not.
 
 ## Coupling to the publication gate
 
 Untracking is not scrubbing, and this decision does not clear the gate. Measured 2026-08-10 on this
 tree: `mcp-roundtrip-evals/` in **5** commits, `docs-seed/` in **5** commits, and **25** matches for
 the `sess_`-class id pattern across `git log --all -p`. HEAD is clean; history is not. See
-`AGENTS.md` → publication gate, and the runbook in `docs/runbooks/history-scrub.md`.
+the publication runbook in `docs/runbooks/history-scrub.md`.
 
 **Public release is on the clock; history scrub is release-blocking. Runbook + verified empty greps
 on a fresh clone before visibility change.** Target end of week from 2026-08-10 — which moves the
